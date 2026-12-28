@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { supabase, Profile } from '../lib/supabase'
+import { Profile, apiDeleteAccount, apiUpdateProfile, apiSavePushSubscription, apiDeletePushSubscription, apiSendTestPush, apiSync, apiUnblockUser, clearAuthStorage } from '../lib/api'
 import { t } from '../i18n'
 import { UserAvatar, AVATARS_3D, AVATAR_3D_IDS, getAvatarUrl, is3DAvatarKey } from './UserAvatar'
 import { usePush, PUSH_PERMISSION_HINT } from '../hooks/use-push'
@@ -92,10 +92,10 @@ export function SettingsTab({ profile, onLogout, onApplyUpdate }: SettingsTabPro
     setIsDeleting(true)
     setDeleteError(null)
     try {
-      const { error } = await supabase.rpc('delete_user_account')
-      if (error) {
-        console.error('[Settings] Ошибка удаления аккаунта:', error)
-        setDeleteError(error.message || 'Не удалось удалить профиль')
+      const res = await apiDeleteAccount()
+      if (!res.ok) {
+        console.error('[Settings] Ошибка удаления аккаунта:', res.error)
+        setDeleteError(res.error || 'Не удалось удалить профиль')
         return
       }
       // Очищаем локальное состояние
@@ -106,9 +106,8 @@ export function SettingsTab({ profile, onLogout, onApplyUpdate }: SettingsTabPro
           if (key.startsWith('poop_pending_username_')) localStorage.removeItem(key)
         })
       } catch { /* ignore */ }
+      clearAuthStorage()
       setIsDeleteModalOpen(false)
-      // Выходим из аккаунта — App покажет экран входа/регистрации
-      await supabase.auth.signOut()
       onLogout()
     } catch (err: any) {
       console.error('[Settings] Исключение при удалении аккаунта:', err)
@@ -173,29 +172,19 @@ export function SettingsTab({ profile, onLogout, onApplyUpdate }: SettingsTabPro
     if (!profile?.id) return
     setIsBlockedLoading(true)
     try {
-      const { data } = await supabase
-        .from('blocked_users')
-        .select('blocked_id, created_at')
-        .eq('blocker_id', profile.id)
-      if (data && data.length > 0) {
-        const blockedIds = data.map((d) => d.blocked_id)
-        const { data: profilesData } = await supabase
-          .from('profiles')
-          .select('id, username, email, avatar')
-          .in('id', blockedIds)
-        setBlockedUsers(
-          (profilesData || []).map((p) => ({
-            id: p.id,
-            user_id: p.id,
-            username: getDisplayName(p),
-            avatar: p.avatar || '💩',
-          }))
-        )
-      } else {
-        setBlockedUsers([])
-      }
+      const res = await apiSync()
+      const blocked: Profile[] = (res.data?.blocked_users || []) as Profile[]
+      setBlockedUsers(
+        blocked.map((p) => ({
+          id: p.id,
+          user_id: p.id,
+          username: getDisplayName(p),
+          avatar: p.avatar || '💩',
+        }))
+      )
     } catch (err) {
       console.error('[Settings] Ошибка загрузки заблокированных:', err)
+      setBlockedUsers([])
     } finally {
       setIsBlockedLoading(false)
     }
@@ -207,13 +196,9 @@ export function SettingsTab({ profile, onLogout, onApplyUpdate }: SettingsTabPro
 
   const handleUnblock = async (blockedUserId: string) => {
     try {
-      const { error } = await supabase
-        .from('blocked_users')
-        .delete()
-        .eq('blocker_id', profile.id)
-        .eq('blocked_id', blockedUserId)
-      if (error) {
-        console.error('[Settings] Ошибка разблокировки:', error)
+      const res = await apiUnblockUser({ target_id: blockedUserId })
+      if (!res.ok) {
+        console.error('[Settings] Ошибка разблокировки:', res.error)
         return
       }
       setBlockedUsers((prev) => prev.filter((b) => b.user_id !== blockedUserId))
@@ -284,33 +269,15 @@ export function SettingsTab({ profile, onLogout, onApplyUpdate }: SettingsTabPro
           console.warn('[Push] Не удалось проверить SW-подписку:', err)
         }
 
-        let dbSubscription: any = null
-        if (profile?.id) {
-          try {
-            const { data } = await supabase
-              .from('push_subscriptions')
-              .select('endpoint, p256dh, auth')
-              .eq('user_id', profile.id)
-              .limit(1)
-            dbSubscription = data?.[0] || null
-          } catch (err) {
-            console.warn('[Push] Не удалось проверить запись в push_subscriptions:', err)
-          }
-        }
-
         // 1) Подписка уже есть в браузере — просто синхронизируем запись в БД.
         if (browserSubscription) {
           if (profile?.id) {
             try {
-              await supabase
-                .from('push_subscriptions')
-                .upsert({
-                  user_id: profile.id,
-                  endpoint: browserSubscription!.endpoint,
-                  p256dh: arrayBufferToBase64(browserSubscription!.getKey('p256dh')!),
-                  auth: arrayBufferToBase64(browserSubscription!.getKey('auth')!),
-                  updated_at: new Date().toISOString()
-                }, { onConflict: 'endpoint' })
+              await apiSavePushSubscription({
+                endpoint: browserSubscription!.endpoint,
+                p256dh: arrayBufferToBase64(browserSubscription!.getKey('p256dh')!),
+                auth: arrayBufferToBase64(browserSubscription!.getKey('auth')!),
+              })
             } catch (err) {
               console.warn('[Push] Tikhaya синхронизация push_subscriptions:', err)
             }
@@ -318,46 +285,19 @@ export function SettingsTab({ profile, onLogout, onApplyUpdate }: SettingsTabPro
           return
         }
 
-        // 2) Подписки в браузере нет, но есть запись в БД — восстанавливаем
-        //    подписку в браузере из записи в БД (если SW доступен).
-        if (dbSubscription && registrationObj && profile?.id) {
-          try {
-            const subscription = await registrationObj!.pushManager.subscribe({
-              userVisibleOnly: true,
-              applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as unknown as BufferSource
-            })
-            await supabase
-              .from('push_subscriptions')
-              .upsert({
-                user_id: profile.id,
-                endpoint: subscription.endpoint,
-                p256dh: arrayBufferToBase64(subscription.getKey('p256dh')!),
-                auth: arrayBufferToBase64(subscription.getKey('auth')!),
-                updated_at: new Date().toISOString()
-              }, { onConflict: 'endpoint' })
-          } catch (err) {
-            console.warn('[Push] Не удалось восстановить SW-подписку:', err)
-          }
-          return
-        }
-
-        // 3) Ни подписки в браузере, ни записи в БД нет, но разрешение granted —
-        //    молча переподписываем устройство и создаём запись в push_subscriptions.
-        if (!dbSubscription && registrationObj && profile?.id) {
+        // 2) Ни подписки в браузере, но разрешение granted — создаём новую
+        //    подписку и сохраняем её в push_subscriptions.
+        if (registrationObj && profile?.id) {
           try {
             const newSubscription = await registrationObj!.pushManager.subscribe({
               userVisibleOnly: true,
               applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as unknown as BufferSource
             })
-            await supabase
-              .from('push_subscriptions')
-              .upsert({
-                user_id: profile.id,
-                endpoint: newSubscription.endpoint,
-                p256dh: arrayBufferToBase64(newSubscription.getKey('p256dh')!),
-                auth: arrayBufferToBase64(newSubscription.getKey('auth')!),
-                updated_at: new Date().toISOString()
-              }, { onConflict: 'endpoint' })
+            await apiSavePushSubscription({
+              endpoint: newSubscription.endpoint,
+              p256dh: arrayBufferToBase64(newSubscription.getKey('p256dh')!),
+              auth: arrayBufferToBase64(newSubscription.getKey('auth')!),
+            })
           } catch (err) {
             console.warn('[Push] Auto-resubscribe failed:', err)
           }
@@ -410,25 +350,22 @@ export function SettingsTab({ profile, onLogout, onApplyUpdate }: SettingsTabPro
       return
     }
 
-    // Проверяем уникальность (без учёта регистра), исключая текущего пользователя
-    const { data: existingProfiles } = await supabase
-      .from('profiles')
-      .select('id')
-      .ilike('username', trimmedUsername)
-      .neq('id', profile.id)
-
-    if (existingProfiles && existingProfiles.length > 0) {
-      setUsernameError('Этот никнейм уже занят, выберите другой')
-      return
+    // Проверяем уникальность (без учёта регистра), исключая текущий пользователя
+    try {
+      const res = await apiSync()
+      const profiles: Profile[] = (res.data?.profiles || []) as Profile[]
+      const existing = profiles.find((p: any) => p.username === trimmedUsername && p.id !== profile.id)
+      if (existing) {
+        setUsernameError('Этот никнейм уже занят, выберите другой')
+        return
+      }
+    } catch (err) {
+      console.error('[Settings] Ошибка проверки уникальности никнейма:', err)
     }
 
     setUsernameError(null)
 
-    await supabase
-      .from('profiles')
-      .update({ username: trimmedUsername })
-      .eq('id', profile.id)
-
+    await apiUpdateProfile({ username: trimmedUsername })
     setProfileUsername(trimmedUsername)
     setEditingUsername(false)
   }
@@ -438,12 +375,9 @@ export function SettingsTab({ profile, onLogout, onApplyUpdate }: SettingsTabPro
     localStorage.setItem('poop_avatar', emoji)
 
     try {
-      const { error } = await supabase
-        .from('profiles')
-        .update({ avatar: emoji })
-        .eq('id', profile.id)
-      if (error) {
-        console.error('[Settings] Ошибка сохранения аватара в Supabase:', error)
+      const res = await apiUpdateProfile({ avatar: emoji })
+      if (!res.ok) {
+        console.error('[Settings] Ошибка сохранения аватара:', res.error)
       }
     } catch (err) {
       console.error('[Settings] Исключение при сохранении аватара:', err)
@@ -493,16 +427,7 @@ export function SettingsTab({ profile, onLogout, onApplyUpdate }: SettingsTabPro
 
       if (subscription) {
         await subscription.unsubscribe()
-      }
-
-      const { error } = await supabase
-        .from('push_subscriptions')
-        .delete()
-        .eq('user_id', profile.id)
-
-      if (error) {
-        console.error('[Push] Delete subscription error:', error)
-        setPushError('Ошибка удаления подписки: ' + error.message)
+        await apiDeletePushSubscription({ endpoint: subscription.endpoint })
       }
 
       setPushStatus('disabled')
@@ -582,55 +507,29 @@ export function SettingsTab({ profile, onLogout, onApplyUpdate }: SettingsTabPro
       const registration = await navigator.serviceWorker.ready
       const browserSub = await registration.pushManager.getSubscription()
       if (browserSub && profile.id) {
-        const { error: upsertError } = await supabase
-          .from('push_subscriptions')
-          .upsert({
-            user_id: profile.id,
-            endpoint: browserSub.endpoint,
-            p256dh: arrayBufferToBase64(browserSub.getKey('p256dh')!),
-            auth: arrayBufferToBase64(browserSub.getKey('auth')!),
-            updated_at: new Date().toISOString()
-          }, { onConflict: 'endpoint' })
-
-        if (upsertError) {
-          console.error('[Push] Upsert subscription error:', upsertError)
-        }
+        await apiSavePushSubscription({
+          endpoint: browserSub.endpoint,
+          p256dh: arrayBufferToBase64(browserSub.getKey('p256dh')!),
+          auth: arrayBufferToBase64(browserSub.getKey('auth')!),
+        })
       }
 
-      // 2. Проверяем, есть ли подписка в БД
-      const { data: subData, error: subError } = await supabase
-        .from('push_subscriptions')
-        .select('*')
-        .eq('user_id', profile.id)
-        .single()
+      // 2. Отправляем реальный серверный push через Edge Function send-push
+      const pushRes = await apiSendTestPush()
 
-      if (subError || !subData) {
-        setModalTestResult('❌ Подписка на пуш-уведомления не найдена в БД. Включите уведомления в настройках и попробуйте снова.')
+      if (!pushRes.ok) {
+        setModalTestResult('❌ Ошибка отправки: ' + (pushRes.error || 'Неизвестная ошибка'))
         return
       }
 
-      // 3. Отправляем реальный серверный push через Edge Function send-push
-      const { data, error } = await supabase.functions.invoke('send-push', {
-        body: {
-          userId: profile.id,
-          title: t('testNotification'),
-          body: t('testNotificationText'),
-          data: { test: true }
-        }
-      })
-
-      if (error) {
-        setModalTestResult('❌ Ошибка отправки: ' + (error.message || 'Неизвестная ошибка'))
-        return
-      }
-
-      // 4. Честная оценка результата по данным из функции
+      // 3. Честная оценка результата по данным из функции
+      const data = pushRes.data || {}
       const found = data?.found ?? 0
       const sent = data?.sent ?? 0
       const errors = data?.errors ?? []
 
       // Формируем человекочитаемый статус по шагам для диагностики
-      const serverResp = error ? (error.message || 'Error') : `found=${found} sent=${sent} failed=${data?.failed ?? 0}`
+      const serverResp = `found=${found} sent=${sent} failed=${data?.failed ?? 0}`
       const steps = [
         '✅ Подписка сохранена в БД',
         `🔎 Запрос к send-push отправлен: userId=${profile.id.slice(0, 8)}…`,

@@ -1,5 +1,5 @@
 import React from 'react'
-import { supabase, Profile } from '../lib/supabase'
+import { Profile } from '../lib/api'
 import { getDisplayName } from '../lib/displayName'
 import { getBristolDescription } from '../lib/bristol'
 import { CommentInput } from './CommentInput'

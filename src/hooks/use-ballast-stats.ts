@@ -1,6 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
-import { supabase, Profile } from '../lib/supabase'
-import { Event } from './types'
+import { apiSync, apiCreateBallast, Profile } from '../lib/api'
 
 export interface BallastEvent {
   id: string
@@ -12,14 +11,11 @@ const BALLAST_CACHE_KEY = 'ballast_events_cache'
 const BALLAST_CACHE_TS_KEY = 'ballast_events_cache_ts'
 
 // Хук для работы с событиями сброса балласта (отдельно от общей ленты events).
-// Статистика кэшируется в localStorage для мгновенного старта и обновляется
-// оптимистично при сбросе, а затем синхронизируется с Supabase в фоне.
 export function useBallastStats(profile: Profile | null) {
   const [ballastEvents, setBallastEvents] = useState<BallastEvent[]>([])
   const profileRef = useRef(profile)
   profileRef.current = profile
 
-  // Мгновенная инициализация из localStorage (если кэш принадлежит текущему пользователю)
   useEffect(() => {
     if (!profile) return
     try {
@@ -36,7 +32,6 @@ export function useBallastStats(profile: Profile | null) {
     }
   }, [profile])
 
-  // Сохранение кэша при изменении
   const persistCache = useCallback((events: BallastEvent[], userId: string) => {
     try {
       localStorage.setItem(BALLAST_CACHE_KEY, JSON.stringify(events))
@@ -47,19 +42,14 @@ export function useBallastStats(profile: Profile | null) {
     }
   }, [])
 
-  // Фоновая загрузка из Supabase
   const fetchBallastEvents = useCallback(async () => {
     const currentProfile = profileRef.current
     if (!currentProfile) return
-    const { data } = await supabase
-      .from('ballast_events')
-      .select('*')
-      .eq('user_id', currentProfile.id)
-      .order('created_at', { ascending: false })
-      .limit(500)
-    if (data) {
-      setBallastEvents(data as BallastEvent[])
-      persistCache(data as BallastEvent[], currentProfile.id)
+    const res = await apiSync()
+    if (res.ok && res.data) {
+      const data = (res.data.ballast_events || []).filter((e: any) => e.user_id === currentProfile.id)
+      setBallastEvents(data)
+      persistCache(data, currentProfile.id)
     }
   }, [persistCache])
 
@@ -68,9 +58,6 @@ export function useBallastStats(profile: Profile | null) {
     fetchBallastEvents()
   }, [profile, fetchBallastEvents])
 
-  // Оптимистичное добавление события сброса балласта.
-  // Мгновенно обновляет локальный стейт и кэш, не задерживая UI,
-  // а запись в Supabase выполняется в фоне.
   const addBallastEvent = useCallback(() => {
     const currentProfile = profileRef.current
     if (!currentProfile) return
@@ -81,30 +68,27 @@ export function useBallastStats(profile: Profile | null) {
       created_at: new Date().toISOString(),
     }
 
-    setBallastEvents(prev => {
+    setBallastEvents((prev) => {
       const updated = [optimisticEvent, ...prev]
       persistCache(updated, currentProfile.id)
       return updated
     })
 
-    // Фоновая вставка в Supabase (не блокирует оптимистичное окно и пуш друзьям)
     ;(async () => {
       try {
-        const { data } = await supabase
-          .from('ballast_events')
-          .insert({ user_id: currentProfile.id })
-          .select()
-          .single()
-        if (data) {
-          // Заменяем оптимистичную запись реальной
-          setBallastEvents(prev => {
-            const updated = prev.map(e => (e.id === optimisticEvent.id ? (data as BallastEvent) : e))
+        const res = await apiCreateBallast({
+          id: optimisticEvent.id,
+          created_at: optimisticEvent.created_at,
+        })
+        if (res.ok && res.data) {
+          setBallastEvents((prev) => {
+            const updated = prev.map((e) => (e.id === optimisticEvent.id ? (res.data as BallastEvent) : e))
             persistCache(updated, currentProfile.id)
             return updated
           })
         }
       } catch {
-        // Игнорируем ошибки фоновой вставки — оптимистичное состояние уже показано
+        // Игнорируем ошибки фоновой вставки
       }
     })()
   }, [persistCache])

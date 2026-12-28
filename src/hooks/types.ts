@@ -1,4 +1,4 @@
-import { Profile } from '../lib/supabase'
+import { Profile } from '../lib/api'
 
 export interface Friend {
   id: string

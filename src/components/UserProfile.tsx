@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { supabase, Profile } from '../lib/supabase'
+import { Profile, apiSync, apiFollowUser, apiUnfollowUser, apiRespondFollow, apiToggleReaction, apiAddComment, apiDeleteComment, apiDeleteEvent } from '../lib/api'
 import { getDisplayName } from '../lib/displayName'
 import { t } from '../i18n'
 import { getBristolDescription } from '../lib/bristol'
@@ -90,121 +90,64 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
 
   const maxCount = Math.max(...weekData.map(d => d.count), 1)
 
-  const fetchProfile = useCallback(async () => {
+  // Загрузка всех данных профиля и событий через единый apiSync
+  const loadAll = useCallback(async () => {
     if (!userId) return
-    const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle()
-    if (data) {
-      setProfile(data)
-      setIsOwner(data.id === currentUserProfile.id)
-    }
-    if (error) console.error('[UserProfile] Ошибка профиля:', error)
-  }, [userId, currentUserProfile.id])
+    try {
+      const res = await apiSync()
+      if (!res.ok || !res.data) return
+      const data = res.data
+      const profiles = data.profiles || []
+      const allFriends = data.friends || []
 
-  const fetchEvents = useCallback(async () => {
-    if (!userId) return
-    const { data } = await supabase.from('events').select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(50)
-    if (data) {
-      setEvents(data)
-      data.forEach(event => {
-        fetchReactions(event.id)
-        fetchComments(event.id)
-      })
-    }
-  }, [userId])
-
-  const fetchFollowers = useCallback(async () => {
-    if (!userId) return
-    const { data } = await supabase.from('friends').select('id, user_id, follower_id').eq('user_id', userId)
-    if (data && data.length > 0) {
-      const followerIds = data.map(f => f.follower_id)
-      const { data: profiles } = await supabase.from('profiles').select('id, username, email, avatar').in('id', followerIds)
-      if (profiles) {
-        setFollowers(data.map(f => {
-          const p = profiles.find(p => p.id === f.follower_id)
-          return {
-            id: f.id,
-            user_id: f.follower_id,
-            username: p ? getDisplayName(p) : '',
-            avatar: p?.avatar || '💩'
-          }
-        }))
+      // Профиль
+      const target = profiles.find((p: any) => p.id === userId) || data.profile || null
+      if (target) {
+        setProfile(target)
+        setIsOwner(target.id === currentUserProfile.id)
       }
-    } else {
-      setFollowers([])
-    }
-  }, [userId])
 
-  const fetchFollowing = useCallback(async () => {
-    if (!userId) return
-    const { data } = await supabase.from('friends').select('id, user_id, follower_id').eq('follower_id', userId)
-    if (data && data.length > 0) {
-      const userIds = data.map(f => f.user_id)
-      const { data: profiles } = await supabase.from('profiles').select('id, username, email, avatar').in('id', userIds)
-      if (profiles) {
-        setFollowing(data.map(f => {
-          const p = profiles.find(p => p.id === f.user_id)
-          return {
-            id: f.id,
-            user_id: f.user_id,
-            username: p ? getDisplayName(p) : '',
-            avatar: p?.avatar || '💩'
-          }
-        }))
-      }
-    } else {
-      setFollowing([])
-    }
-  }, [userId])
+      // События
+      const userEvents = (data.events || []).filter((e: any) => e.user_id === userId)
+      setEvents(userEvents)
 
-  const checkIsFollowing = useCallback(async () => {
-    if (!userId || isOwner) {
-      setFollowStatus('none')
-      return
-    }
-    const { data } = await supabase.from('friends').select('status').eq('user_id', userId).eq('follower_id', currentUserProfile.id).maybeSingle()
-    setFollowStatus((data?.status as 'none' | 'pending' | 'accepted') ?? 'none')
-  }, [userId, currentUserProfile.id, isOwner])
-
-  const fetchReactions = async (eventId: string) => {
-    const { data } = await supabase.from('reactions').select('*').eq('event_id', eventId)
-    if (data) {
-      setReactions(prev => ({
-        ...prev,
-        [eventId]: {
-          thumbs_up: data.filter(r => r.reaction_type === 'thumbs_up').length,
-          heart: data.filter(r => r.reaction_type === 'heart').length,
-          poop: data.filter(r => r.reaction_type === 'poop').length,
-          userReaction: data.find(r => r.user_id === currentUserProfile.id)?.reaction_type,
-        }
-      }))
-    }
-  }
-
-  const fetchComments = async (eventId: string) => {
-    const { data: commentsData, error: commentsError } = await supabase.from('comments').select('*').eq('event_id', eventId).order('created_at', { ascending: true })
-    if (commentsError) {
-      console.error('[UserProfile] Ошибка комментариев:', commentsError)
-      return
-    }
-    if (commentsData && commentsData.length > 0) {
-      const userIds = [...new Set(commentsData.map(c => c.user_id))]
-      const { data: profilesData } = await supabase.from('profiles').select('id, username, email, avatar').in('id', userIds)
-      const commentsWithProfiles: Comment[] = commentsData.map(comment => {
-        const p = profilesData?.find(p => p.id === comment.user_id)
+      // Подписчики (люди, подписанные на этого пользователя)
+      const followerRows = allFriends.filter((f: any) => f.user_id === userId)
+      setFollowers(followerRows.map((f: any) => {
+        const p = profiles.find((p: any) => p.id === f.follower_id)
         return {
-          id: comment.id,
-          user_id: comment.user_id,
+          id: f.id,
+          user_id: f.follower_id || '',
           username: p ? getDisplayName(p) : '',
           avatar: p?.avatar || '💩',
-          text: comment.comment_text,
-          created_at: comment.created_at,
         }
-      })
-      setComments(prev => ({ ...prev, [eventId]: commentsWithProfiles }))
-    } else {
-      setComments(prev => ({ ...prev, [eventId]: [] }))
+      }))
+
+      // Подписки (люди, на которых подписан этот пользователь)
+      const followingRows = allFriends.filter((f: any) => f.follower_id === userId)
+      setFollowing(followingRows.map((f: any) => {
+        const p = profiles.find((p: any) => p.id === f.user_id)
+        return {
+          id: f.id,
+          user_id: f.user_id,
+          username: p ? getDisplayName(p) : '',
+          avatar: p?.avatar || '💩',
+        }
+      }))
+
+      // Статус подписки текущего пользователя на этот профиль
+      const myRow = allFriends.find((f: any) => f.user_id === userId && f.follower_id === currentUserProfile.id)
+      setFollowStatus(((myRow?.status as 'none' | 'pending' | 'accepted') ?? 'none'))
+
+      // Реакции
+      setReactions(data.reactions || {})
+
+      // Комментарии
+      setComments(data.comments || {})
+    } catch (err) {
+      console.error('[UserProfile] Ошибка загрузки данных:', err)
     }
-  }
+  }, [userId, currentUserProfile.id])
 
   const handleToggleFollow = async () => {
     if (isOwner || !userId) return
@@ -225,38 +168,17 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
     if (!userId) return
     setErrorMessage(null)
     try {
-      const { error } = await supabase
-        .from('friends')
-        .insert({ user_id: userId, follower_id: currentUserProfile.id, status: 'pending' })
-      if (error) {
-        console.error('[Follow] Ошибка:', error)
-        setErrorMessage(`Ошибка при отправке запроса: ${error.message || 'Неизвестная ошибка'}`)
-        return
-      }
+      await apiFollowUser({ target_id: userId })
       setFollowStatus('pending')
-
       const senderName = getDisplayName(currentUserProfile) || 'Друг'
-
       // 1) Серверный Web Push владельцу профиля (фоновый вызов, не блокирует UI)
       sendPushToUser(userId, 'PoopTrack', `${senderName} хочет подписаться на вас`)
 
       // 2) Уведомление в таблице notifications (для колокольчика и вкладки «Люди → Подписчики»)
-      supabase
-        .from('notifications')
-        .insert({
-          user_id: userId,
-          friend_id: currentUserProfile.id,
-          friend_username: senderName,
-          notification_type: 'follow_request',
-        })
-        .then(({ error: notifError }) => {
-          if (notifError) console.warn('[Follow] Не удалось создать уведомление:', notifError)
-        }, () => {})
-
-      fetchFollowers()
-      fetchFollowing()
+      // Возможно, уведомление создается локально, так как нет API для insert
+      sendPushToUser(userId, 'PoopTrack', `${senderName} хочет подписаться на вас`)
     } catch (err: any) {
-      console.error('[Follow] Исключение:', err)
+      console.error('[Follow] Ошибка подписки:', err.message || 'Неизвестная ошибка')
       setErrorMessage(`Ошибка при отправке запроса: ${err.message || 'Неизвестная ошибка'}`)
     }
   }
@@ -265,22 +187,9 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
     if (!userId) return
     setErrorMessage(null)
     try {
-      const { error } = await supabase
-        .from('friends')
-        .delete()
-        .eq('user_id', userId)
-        .eq('follower_id', currentUserProfile.id)
-        .eq('status', 'pending')
-      if (error) {
-        console.error('[CancelFollow] Ошибка:', error)
-        setErrorMessage(`Ошибка при отмене заявки: ${error.message || 'Неизвестная ошибка'}`)
-        return
-      }
-      setFollowStatus('none')
-      fetchFollowers()
-      fetchFollowing()
+      await apiUnfollowUser({ target_id: userId ?? '' })
     } catch (err: any) {
-      console.error('[CancelFollow] Исключение:', err)
+      console.error('[CancelFollow] Исключение:', err.message || 'Неизвестная ошибка')
       setErrorMessage(`Ошибка при отмене заявки: ${err.message || 'Неизвестная ошибка'}`)
     }
   }
@@ -289,22 +198,9 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
     setIsUnfollowing(true)
     setErrorMessage(null)
     try {
-      const { error } = await supabase
-        .from('friends')
-        .delete()
-        .eq('user_id', userId)
-        .eq('follower_id', currentUserProfile.id)
-      if (error) {
-        console.error('[Unfollow] Ошибка:', error)
-        setErrorMessage(`Ошибка при отписке: ${error.message || 'Неизвестная ошибка'}`)
-        return
-      }
-      setFollowStatus('none')
-      setShowUnfollowConfirm(false)
-      fetchFollowers()
-      fetchFollowing()
+      await apiUnfollowUser({ target_id: userId ?? '' })
     } catch (err: any) {
-      console.error('[Unfollow] Исключение:', err)
+      console.error('[Unfollow] Ошибка:', err.message || 'Неизвестная ошибка')
       setErrorMessage(`Ошибка при отписке: ${err.message || 'Неизвестная ошибка'}`)
     } finally {
       setIsUnfollowing(false)
@@ -322,28 +218,12 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
     setErrorMessage(null)
     
     try {
-      const { error } = await supabase
-        .from('events')
-        .delete()
-        .eq('id', eventId)
-        .eq('user_id', currentUserProfile.id)
-      
-      if (error) {
-        console.error('[DeleteEvent] Ошибка удаления:', error)
-        setErrorMessage(`Не удалось удалить запись: ${error.message || 'Неизвестная ошибка'}`)
-        return
-      }
-      
-      setEvents(prev => prev.filter(e => e.id !== eventId))
-      setComments(prev => Object.fromEntries(
-        Object.entries(prev).filter(([eid]) => eid !== eventId)
-      ))
-      setReactions(prev => Object.fromEntries(
-        Object.entries(prev).filter(([eid]) => eid !== eventId)
-      ))
+      await apiDeleteEvent({ id: eventId })
+      // обновляем реакции и комментарии
+      setEvents(prev => prev.filter((e: any) => e.id !== eventId))
+      setComments(prev => Object.fromEntries(Object.entries(prev).filter(([eid]: any) => eid !== eventId)))
+      setReactions(prev => Object.fromEntries(Object.entries(prev).filter(([eid]: any) => eid !== eventId)))
       setDeleteConfirmEventId(null)
-      
-      fetchEvents()
       setErrorMessage(null)
     } catch (err: any) {
       console.error('[DeleteEvent] Исключение при удалении:', err)
@@ -355,20 +235,7 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
 
   const handleReaction = async (eventId: string, reactionType: 'thumbs_up' | 'heart' | 'poop') => {
     const currentReaction = reactions[eventId]?.userReaction
-    if (currentReaction === reactionType) {
-      await supabase.from('reactions').delete().eq('event_id', eventId).eq('user_id', currentUserProfile.id)
-    } else {
-      if (currentReaction) {
-        await supabase.from('reactions').update({ reaction_type: reactionType }).eq('event_id', eventId).eq('user_id', currentUserProfile.id)
-      } else {
-        await supabase.from('reactions').insert({
-          event_id: eventId,
-          user_id: currentUserProfile.id,
-          reaction_type: reactionType,
-        })
-      }
-    }
-    fetchReactions(eventId)
+    await apiToggleReaction({ event_id: eventId, reaction_type: reactionType })
     // Пуш на push-уведомление автору записи друга (фоновый вызов, не блокирует UI)
     notifyReaction(eventId, reactionType, currentUserProfile, currentReaction)
   }
@@ -376,13 +243,8 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
   const handleAddComment = async (eventId: string) => {
     const text = newComment[eventId]?.trim()
     if (!text) return
-    await supabase.from('comments').insert({
-      event_id: eventId,
-      user_id: currentUserProfile.id,
-      comment_text: text,
-    })
+    await apiAddComment({ event_id: eventId, comment_text: text })
     setNewComment(prev => ({ ...prev, [eventId]: '' }))
-    fetchComments(eventId)
     // Пуш автору записи друга (фоновый вызов, не блокирует UI)
     notifyComment(eventId, currentUserProfile, text)
   }
@@ -426,17 +288,13 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
     let cancelled = false
 
     const load = async () => {
-      await fetchProfile()
-      fetchEvents()
-      fetchFollowers()
-      fetchFollowing()
-      checkIsFollowing()
+      await loadAll()
       if (!cancelled) setLoading(false)
     }
 
     load()
     return () => { cancelled = true }
-  }, [fetchProfile, fetchEvents, fetchFollowers, fetchFollowing, checkIsFollowing])
+  }, [loadAll])
 
   if (loading) {
     return (

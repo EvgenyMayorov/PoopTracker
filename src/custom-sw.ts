@@ -13,7 +13,7 @@ cleanupOutdatedCaches()
 registerRoute(
   ({ url }) => url.origin.startsWith('http://') || url.origin.startsWith('https:'),
   new NetworkFirst({
-    cacheName: 'supabase-cache',
+    cacheName: 'pooptrack-sw',
     plugins: [
       new ExpirationPlugin({ maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 }),
     ],

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { supabase, Profile } from '../lib/supabase'
+import { Profile, apiSync, apiSavePushSubscription } from '../lib/api'
 import { getDisplayName } from '../lib/displayName'
 import { getBristolDescription, getBristolShortLabel } from '../lib/bristol'
 import { t } from '../i18n'
@@ -186,15 +186,11 @@ export function MainScreen({ profile, onLogout }: Props) {
         applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as unknown as BufferSource,
       })
 
-      await supabase
-        .from('push_subscriptions')
-        .upsert({
-          user_id: profile.id,
-          endpoint: subscription.endpoint,
-          p256dh: arrayBufferToBase64(subscription.getKey('p256dh')!),
-          auth: arrayBufferToBase64(subscription.getKey('auth')!),
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'endpoint' })
+      await apiSavePushSubscription({
+        endpoint: subscription.endpoint,
+        p256dh: arrayBufferToBase64(subscription.getKey('p256dh')!),
+        auth: arrayBufferToBase64(subscription.getKey('auth')!),
+      })
     } catch (err) {
       console.warn('[Push] Не удалось создать подписку при старте:', err)
     }
@@ -283,10 +279,10 @@ export function MainScreen({ profile, onLogout }: Props) {
         'Внимание! Газовая атака, воздушный балласт успешно сброшен 💨'
       // Подписчики текущего пользователя (строка friends, где user_id = текущий пользователь) —
       // актуальный список подтягивается из базы при каждом нажатии.
-      const { data: followersData } = await supabase
-        .from('friends')
-        .select('follower_id')
-        .eq('user_id', profile.id)
+      const syncRes = await apiSync()
+      const followersData = (syncRes.data?.friends || []).filter(
+        (f: any) => f.user_id === profile.id
+      )
       const followersList = (followersData || []) as Array<{ follower_id: string }>
 
       // Отправляем пуши всем подписчикам параллельно (не блокируем интерфейс),
@@ -332,10 +328,10 @@ export function MainScreen({ profile, onLogout }: Props) {
       const pushBody = `У ${senderName} вышло!`
 
       try {
-        const { data: followersData } = await supabase
-          .from('friends')
-          .select('follower_id')
-          .eq('user_id', profile.id)
+        const syncRes = await apiSync()
+        const followersData = (syncRes.data?.friends || []).filter(
+          (f: any) => f.user_id === profile.id
+        )
         const followersList = (followersData || []) as any[]
         for (const f of followersList) {
           if (f.follower_id === profile.id) continue

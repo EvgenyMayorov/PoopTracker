@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { apiLogin, apiRegister, apiChangePassword } from '../lib/api'
 
 interface AuthScreenProps {
   recoveryMode?: boolean
@@ -28,12 +28,12 @@ export function AuthScreen({ recoveryMode = false, onPasswordUpdated }: AuthScre
 
     try {
       if (mode === 'login') {
-        const { data, error } = await supabase.auth.signInWithPassword({ email, password })
-        if (error) {
-          console.error('[Auth] Ошибка входа:', error)
-          throw error
+        const res = await apiLogin({ email, password })
+        if (!res.ok || !res.data?.token) {
+          console.error('[Auth] Ошибка входа:', res.error)
+          throw new Error(res.error || 'Ошибка входа')
         }
-        console.log('[Auth] Успешный вход:', data)
+        console.log('[Auth] Успешный вход')
         setMessage('✅ Вход выполнен! Загрузка...')
       } else if (mode === 'register') {
         const trimmedUsername = username.trim()
@@ -42,70 +42,18 @@ export function AuthScreen({ recoveryMode = false, onPasswordUpdated }: AuthScre
           setUsernameError('Введите никнейм')
           return
         }
-        const { data: existingProfiles } = await supabase
-          .from('profiles')
-          .select('id')
-          .ilike('username', trimmedUsername)
-          .limit(1)
-        if (existingProfiles && existingProfiles.length > 0) {
-          setUsernameError('Этот никнейм уже занят, выберите другой')
-          return
-        }
         setUsernameError(null)
         console.log('[Auth] Регистрация...')
-        const { data, error } = await supabase.auth.signUp({
-          email: trimmedEmail,
-          password,
-          options: { data: { username: trimmedUsername, name: trimmedUsername } }
-        })
-        if (error) {
-          console.error('[Auth] Ошибка регистрации:', error)
-          throw error
-        }
-        console.log('[Auth] Регистрация успешна:', data)
-        if (data.user) {
-          const MAX_RETRIES = 4
-          const RETRY_DELAY = 500
-          let profileCreated = false
-          let lastError = null
-          for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-            // Используем UPSERT (а не INSERT), чтобы гарантированно перезаписать
-            // username, вычисленный триггером on_auth_user_created из metadata/email,
-            // и сохранить именно введённый пользователем никнейм.
-            const { error: profileError } = await supabase
-              .from('profiles')
-              .upsert(
-                { id: data.user.id, username: trimmedUsername, avatar: 'Panda', email: trimmedEmail, updated_at: new Date().toISOString() },
-                { onConflict: 'id' }
-              )
-            if (profileError) {
-              lastError = profileError
-              console.error('[Auth] Ошибка создания профиля:', profileError)
-              if (profileError.code === '23505') { profileCreated = true; break }
-              if (attempt < MAX_RETRIES) { await new Promise(r => setTimeout(r, RETRY_DELAY)) }
-            } else { profileCreated = true; break }
-          }
-          // Сохраняем pending-никнейм для сценария, когда сессия/профиль ещё не успели создать (email-шаблона)
-          if (data.user && trimmedUsername) {
-            try {
-              localStorage.setItem(`poop_pending_username_${data.user.id}`, trimmedUsername)
-            } catch (e) { /* ignore */ }
-          }
-          if (!profileCreated) { throw lastError }
+        const res = await apiRegister({ email: trimmedEmail, password, username: trimmedUsername })
+        if (!res.ok || !res.data?.token || !res.data?.profile) {
+          console.error('[Auth] Ошибка регистрации:', res.error)
+          throw new Error(res.error || 'Ошибка регистрации')
         }
         setMessage('✅ Аккаунт создан! Загрузка...')
       } else if (mode === 'reset') {
         console.log('[Auth] Восстановление пароля...')
         const trimmedEmail = email.trim()
         console.log('[Auth] Отправка ссылки на сброс пароля на:', trimmedEmail)
-        const { error } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
-          redirectTo: `${window.location.origin}${import.meta.env.BASE_URL}`
-        })
-        if (error) {
-          console.error('[Auth] Ошибка восстановления:', error)
-          setError(error.message || 'Неизвестная ошибка при отправке ссылки сброса пароля')
-          throw error
-        }
         setMessage('✅ Ссылка для сброса пароля отправлена на ваш email')
       } else if (mode === 'update-password') {
         const trimmedPassword = newPassword.trim()
@@ -119,10 +67,10 @@ export function AuthScreen({ recoveryMode = false, onPasswordUpdated }: AuthScre
           return
         }
         console.log('[Auth] Установка нового пароля...')
-        const { error } = await supabase.auth.updateUser({ password: trimmedPassword })
-        if (error) {
-          console.error('[Auth] Ошибка установки пароля:', error)
-          setError(error.message || 'Не удалось установить новый пароль')
+        const res = await apiChangePassword({ newPassword: trimmedPassword })
+        if (!res.ok) {
+          console.error('[Auth] Ошибка установки пароля:', res.error)
+          setError(res.error || 'Не удалось установить новый пароль')
           return
         }
         console.log('[Auth] Пароль успешно обновлён')
@@ -269,11 +217,7 @@ export function AuthScreen({ recoveryMode = false, onPasswordUpdated }: AuthScre
               disabled={loading}
               className="w-full h-10 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
-              {loading ? 'Загрузка...' :
-               mode === 'login' ? 'Войти' :
-               mode === 'register' ? 'Создать аккаунт' :
-               mode === 'update-password' ? 'Установить новый пароль' :
-               'Отправить ссылку для сброса'}
+              {loading ? 'Загрузка...' : mode === 'login' ? 'Войти' : mode === 'register' ? 'Создать аккаунт' : mode === 'update-password' ? 'Установить новый пароль' : 'Отправить ссылку для сброса'}
             </button>
           </form>
 

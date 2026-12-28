@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Profile } from '../lib/supabase'
+import { Profile } from '../lib/api'
 import { UserAvatar } from './UserAvatar'
 
 interface HeaderProps {
