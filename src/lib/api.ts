@@ -3,7 +3,7 @@
 // ================================================================
 // Единый модуль для работы с новым бэкендом через Yandex Cloud Function.
 // Все запросы отправляются POST на VITE_API_URL с JSON-телом { action, ... }
-// и заголовком Authorization: Bearer <jwt_token>. Токен хранится в localStorage.
+// и заголовком X-Auth-Token: <jwt_token>. Токен хранится в localStorage.
 
 export interface ApiResponse<T = any> {
   ok: boolean;
@@ -180,7 +180,7 @@ async function apiCall<T>(action: string, params?: Record<string, any>): Promise
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`,
+      'X-Auth-Token': token,
     },
     body: JSON.stringify(body),
   });
