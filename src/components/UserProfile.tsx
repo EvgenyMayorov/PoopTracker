@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { Profile, apiSync, apiFollowUser, apiUnfollowUser, apiRespondFollow, apiToggleReaction, apiAddComment, apiDeleteComment, apiDeleteEvent, getCachedProfile } from '../lib/api'
+import { cacheFriendProfile, getCachedFriendProfile } from '../lib/profileCache'
 import { getDisplayName } from '../lib/displayName'
 import { t } from '../i18n'
 import { getBristolDescription } from '../lib/bristol'
@@ -38,10 +39,30 @@ interface Comment {
   created_at: string
 }
 
+// ================================================================
+// Быстрое получение профиля при открытии «чужого» профиля:
+// 1) из location.state?.profile (передан при навигации),
+// 2) из кэша localStorage (cached_profiles) — заполняется при открытии профиля
+//    из любого раздела приложения.
+//================================================================
+function resolveInitialProfile(location: any, userId?: string): Profile | null {
+  try {
+    const fromState = (location.state as any)?.profile
+    if (fromState && fromState.id) return fromState as Profile
+  } catch {}
+  if (userId) {
+    try {
+      return getCachedFriendProfile(userId)
+    } catch {}
+  }
+  return null
+}
+
 export function UserProfile({ currentUserProfile, onLogout }: Props) {
   const { userId } = useParams<{ userId: string }>()
   const navigate = useNavigate()
-  const [profile, setProfile] = useState<Profile | null>(null)
+  const location = useLocation()
+  const [profile, setProfile] = useState<Profile | null>(() => resolveInitialProfile(location, userId))
   const [events, setEvents] = useState<any[]>([])
   const [followers, setFollowers] = useState<Friend[]>([])
   const [following, setFollowing] = useState<Friend[]>([])
@@ -49,7 +70,7 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
   const [reactions, setReactions] = useState<Record<string, ReactionCounts>>({})
   const [comments, setComments] = useState<Record<string, Comment[]>>({})
   const [newComment, setNewComment] = useState<Record<string, string>>({})
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(() => resolveInitialProfile(location, userId) === null)
   const [activeTab, setActiveTab] = useState<'activity' | 'following' | 'followers'>('activity')
 
   // Состояния для подтверждения отписки
@@ -100,20 +121,17 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
       const profiles = data.profiles || []
       const allFriends = data.friends || []
 
-      // Профиль: ищем по id или username без учёта регистра.
-      // Сравнение строго через String(...).toLowerCase() — гарантирует нахождение
+      // Профиль: ищем строго по id без учёта регистра.
+      // Сравнение String(p.id).toLowerCase() === String(userId).toLowerCase() — гарантирует нахождение
       // профиля, даже если id пришёл в другом регистре или как число.
       const key = String(userId).toLowerCase()
-      const findProfileByKey = (arr: any[]) =>
-        arr.find((p: any) =>
-          String(p.id).toLowerCase() === key ||
-          (p.username && String(p.username).toLowerCase() === key)
-        )
+      const findProfileById = (arr: any[]) =>
+        arr.find((p: any) => String(p.id).toLowerCase() === key)
       // Также ищем в кэше localStorage (профиль текущего пользователя)
       const cachedProfile = getCachedProfile()
       const target =
-        findProfileByKey(profiles) ||
-        (cachedProfile && (String(cachedProfile.id).toLowerCase() === key || cachedProfile.username?.toLowerCase() === key) ? cachedProfile : null) ||
+        findProfileById(profiles) ||
+        (cachedProfile && String(cachedProfile.id).toLowerCase() === key ? cachedProfile : null) ||
         null
       if (target) {
         setProfile(target)
@@ -281,9 +299,23 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
     }
   }
 
-  const handleViewUser = (targetUserId: string) => {
-    if (targetUserId === currentUserProfile.id) return
-    navigate(`/user/${targetUserId}`)
+  const handleViewUser = (friend: Friend) => {
+    const targetUserId = String(friend.user_id || '')
+    if (!targetUserId || targetUserId === currentUserProfile.id) return
+    // Строим профиль друга по его ID (НЕ currentUserProfile.id и НЕ f.id записи дружбы),
+    // кэшируем в localStorage (cached_profiles) и передаём через navigate state —
+    // чтобы профиль открылся мгновенно, без «Загрузки профиля…».
+    const friendProfile: Profile = {
+      id: targetUserId,
+      username: friend.username || 'Пользователь',
+      avatar: friend.avatar || '💩',
+    }
+    try {
+      cacheFriendProfile(friendProfile)
+    } catch {
+      // ignore
+    }
+    navigate(`/user/${friendProfile.id}`, { state: { profile: friendProfile } })
   }
 
   // Навигация из BottomNav внутри профиля друга: переключаем экран Главной
@@ -318,6 +350,18 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
     load()
     return () => { cancelled = true }
   }, [loadAll])
+
+  // При переходе с одного профиля на другой (без размонтирования компонента)
+  // СРАЗУ подставляем профиль из location.state?.profile или из кэша
+  // (cached_profiles), чтобы не показывать старый профиль / «Загрузку профиля…».
+  useEffect(() => {
+    const resolved = resolveInitialProfile(location, userId)
+    if (resolved) {
+      setProfile(resolved)
+      setIsOwner(String(resolved.id).toLowerCase() === String(currentUserProfile.id).toLowerCase())
+      setLoading(false)
+    }
+  }, [userId, location.state, currentUserProfile.id])
 
   if (loading) {
     return (
@@ -655,7 +699,7 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
               {following.map(f => (
                 <div
                   key={f.id}
-                  onClick={() => handleViewUser(f.user_id)}
+                  onClick={() => handleViewUser(f)}
                   className="flex items-center gap-3 px-4 py-3 hover:bg-slate-50/70 transition-colors cursor-pointer"
                 >
                   <div className="w-[52px] h-[52px] rounded-full overflow-hidden shrink-0">
@@ -686,7 +730,7 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
               {followers.map(f => (
                 <div
                   key={f.id}
-                  onClick={() => handleViewUser(f.user_id)}
+                  onClick={() => handleViewUser(f)}
                   className="flex items-center gap-3 px-4 py-3 hover:bg-slate-50/70 transition-colors cursor-pointer"
                 >
                   <div className="w-[52px] h-[52px] rounded-full overflow-hidden shrink-0">

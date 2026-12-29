@@ -26,8 +26,8 @@ import { useFriends } from '../hooks/use-friends'
 import { useReactions } from '../hooks/use-reactions'
 import { useComments } from '../hooks/use-comments'
 import { useFriendsEvents } from '../hooks/use-friends-events'
-import { useWeekStats } from '../hooks/use-week-stats'
-import { useBallastStats } from '../hooks/use-ballast-stats'
+import { useWeekStats } from './../hooks/use-week-stats'
+import { useBallastStats } from './../hooks/use-ballast-stats'
 import { useTimeAgo } from '../hooks/use-time-ago'
 import { usePush } from '../hooks/use-push'
 import { useAppUpdate } from '../hooks/use-app-update'
@@ -38,6 +38,7 @@ import { PoopButton } from './PoopButton'
 import { EventCard } from './EventCard'
 import { Header } from './Header'
 import { UserAvatar } from './UserAvatar'
+import { cacheFriendProfile } from '../lib/profileCache'
 
 type Props = {
   profile: Profile
@@ -318,21 +319,20 @@ export function MainScreen({ profile, onLogout }: Props) {
   }
 
   const handleBristolSelect = (type: number) => {
-    // Мгновенно закрываем модалку «Какой формы?» при клике на карточку типа стула:
-    // сбрасываем состояние открытия модалки / pendingEventId в null ДО сетевого запроса,
-    // чтобы окно закрылось в ту же миллисекунду, что и клик.
+    // СРАЗУ закрываем модалку выбора и показываем всплывающее окно результата —
+    // синхронно, НЕ дожидаясь ответа от сервера!
     const eventId = currentEventId
     setShowBristolModal(false)
     setCurrentEventId(null)
-    setSelectedType(null)
+    setSelectedType(type)
     setEditingEventId(null)
+    setSuccessBristolType(type)
+    setShowSuccess(true)
 
+    // Отправка apiUpdateEvent выполняется в фоне (не блокирует UI).
     if (eventId) {
-      // Обновление типа в списке событий, localStorage и отправка apiUpdateEvent происходят
-      // параллельно, не блокируя закрытие модального окна.
-      void updateEventBristol(eventId, type).then(() => {
-        setSuccessBristolType(type)
-        setShowSuccess(true)
+      void updateEventBristol(eventId, type).catch((err) => {
+        console.error('[Bristol] Ошибка обновления записи:', err)
       })
     }
   }
@@ -344,6 +344,20 @@ export function MainScreen({ profile, onLogout }: Props) {
     setCurrentEventId(null)
     setSelectedType(null)
     setEditingEventId(null)
+  }
+
+  // Открытие профиля другого пользователя (из «Люди», «Лента», поиска и т.д.):
+  // берём ID именно этого человека (НЕ authUser.id и НЕ f.id записи дружбы),
+  // кэшируем профиль в localStorage (cached_profiles) и передаём его через
+  // navigate state, чтобы экран профиля открылся мгновенно без «Загрузки профиля…».
+  const handleOpenFriendProfile = (friendProfile: Profile) => {
+    if (!friendProfile.id) return
+    try {
+      cacheFriendProfile(friendProfile)
+    } catch {
+      // ignore
+    }
+    navigate(`/user/${friendProfile.id}`, { state: { profile: friendProfile } })
   }
 
   const handleAddFriend = () => {
@@ -677,10 +691,16 @@ export function MainScreen({ profile, onLogout }: Props) {
               const isFollowerManagement = peopleTab === 'followers'
               // Целевой ID собеседника: в «Подписках» это user_id, в «Подписчиках» — follower_id
               const targetId = String(isFollowerManagement ? (f.follower_id ?? '') : f.user_id || '')
+              // Профиль собеседника строится строго по targetId (не authUser.id, не f.id записи дружбы)
+              const friendProfile: Profile = {
+                id: targetId,
+                username: f.username || 'Пользователь',
+                avatar: f.avatar || '💩',
+              }
               return (
                 <div key={f.id} className="relative">
                   <div
-                    onClick={() => navigate(`/user/${targetId}`)}
+                    onClick={() => targetId && handleOpenFriendProfile(friendProfile)}
                     className="bg-white rounded-[20px] p-3.5 flex items-center justify-between gap-3 shadow-[0_2px_12px_rgba(15,23,42,0.04)] cursor-pointer"
                   >
                     <div className="flex items-center gap-3 min-w-0">
@@ -842,7 +862,17 @@ export function MainScreen({ profile, onLogout }: Props) {
             </div>
             {friendSearchResult && !friendSearchResult.error && (
               <div className="rounded-2xl p-4 mb-4 bg-slate-50 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className="flex items-center gap-3 min-w-0 cursor-pointer"
+                  onClick={() => {
+                    const friendProfile: Profile = {
+                      id: friendSearchResult.id,
+                      username: friendSearchResult.username,
+                      avatar: friendSearchResult.avatar || '💩',
+                    }
+                    handleOpenFriendProfile(friendProfile)
+                  }}
+                >
                   <div className="w-12 h-12 shrink-0 rounded-full overflow-hidden">
                     <UserAvatar avatar={friendSearchResult.avatar || null} containerClassName="w-12 h-12 rounded-full overflow-hidden shrink-0" className="object-cover" />
                   </div>
@@ -852,7 +882,7 @@ export function MainScreen({ profile, onLogout }: Props) {
                   </div>
                 </div>
                 <button
-                  onClick={() => handleFollowFriend(friendSearchResult.id, friendSearchResult.username)}
+                  onClick={(e) => { e.stopPropagation(); handleFollowFriend(friendSearchResult.id, friendSearchResult.username) }}
                   className="px-4 py-2 bg-[#111827] text-white rounded-full text-xs font-bold shrink-0"
                 >
                   Подписаться

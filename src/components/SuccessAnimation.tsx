@@ -125,7 +125,7 @@ function NuclearShow() {
 
 export function SuccessAnimation({ bristolType, onComplete }: Props) {
   useEffect(() => {
-    const timer = setTimeout(onComplete, 4000)
+    const timer = setTimeout(onComplete, 2500)
     return () => clearTimeout(timer)
   }, [onComplete])
 
