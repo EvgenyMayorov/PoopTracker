@@ -59,8 +59,6 @@ export function useFriends(profile: Profile | null) {
           }
         })
       )
-    } else {
-      setFollowers([])
     }
   }, [profile])
 
@@ -87,8 +85,6 @@ export function useFriends(profile: Profile | null) {
           }
         })
       )
-    } else {
-      setFollowing([])
     }
   }, [profile])
 

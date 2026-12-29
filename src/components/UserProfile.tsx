@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { Profile, apiSync, apiFollowUser, apiUnfollowUser, apiRespondFollow, apiToggleReaction, apiAddComment, apiDeleteComment, apiDeleteEvent } from '../lib/api'
+import { Profile, apiSync, apiFollowUser, apiUnfollowUser, apiRespondFollow, apiToggleReaction, apiAddComment, apiDeleteComment, apiDeleteEvent, getCachedProfile } from '../lib/api'
 import { getDisplayName } from '../lib/displayName'
 import { t } from '../i18n'
 import { getBristolDescription } from '../lib/bristol'
@@ -95,13 +95,21 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
     if (!userId) return
     try {
       const res = await apiSync()
-      if (!res.ok || !res.data) return
+      if (!res.data) return
       const data = res.data
       const profiles = data.profiles || []
       const allFriends = data.friends || []
 
-      // Профиль
-      const target = profiles.find((p: any) => p.id === userId) || data.profile || null
+      // Профиль: ищем по id или username без учёта регистра.
+      // Поддерживаем поиск как по id, так и по username (case-insensitive).
+      const key = userId.toLowerCase()
+      const findProfileByKey = (arr: any[], k: string) =>
+        arr.find((p: any) => p.id === k || p.id?.toLowerCase() === k || p.username?.toLowerCase() === k)
+      // Также ищем в кэше localStorage (профиль текущего пользователя)
+      const cachedProfile = getCachedProfile()
+      const target =
+        findProfileByKey(profiles, userId) ||
+        (cachedProfile && (cachedProfile.id === userId || cachedProfile.id.toLowerCase() === key || cachedProfile.username?.toLowerCase() === key) ? cachedProfile : null) || null
       if (target) {
         setProfile(target)
         setIsOwner(target.id === currentUserProfile.id)
