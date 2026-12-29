@@ -319,6 +319,7 @@ export function MainScreen({ profile, onLogout }: Props) {
 
   const handleBristolSelect = async (type: number) => {
     if (currentEventId) {
+      setSelectedType(type)
       await updateEventBristol(currentEventId, type)
       setSuccessBristolType(type)
       setShowSuccess(true)
@@ -772,6 +773,8 @@ export function MainScreen({ profile, onLogout }: Props) {
              {[1, 2, 3, 4, 5, 6, 7].map((type) => (
                 <button
                   key={type}
+                  type="button"
+                  disabled={false}
                   onClick={() => handleBristolSelect(type)}
                   className={`w-full p-3 rounded-2xl text-left transition-all flex items-center gap-3 ${
                     selectedType === type ? 'bg-indigo-50 ring-2 ring-indigo-500' : 'bg-slate-50 hover:bg-slate-100'

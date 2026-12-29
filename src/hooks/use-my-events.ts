@@ -5,7 +5,7 @@ export interface Event {
   id: string
   user_id: string
   created_at: string
-  bristol_type?: number
+  bristol_type?: number | null
   profiles?: {
     id: string
     username: string
@@ -66,42 +66,39 @@ export function useMyEvents(profile: Profile | null) {
 
   const addEvent = useCallback(async () => {
     if (!profile) return null
-    const id = `evt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+    const id = crypto.randomUUID()
     const createdAt = new Date().toISOString()
 
-    // Оптимистично добавляем запись на экран и в кэш localStorage
-    const optimisticEvent: Event = { id, user_id: profile.id, created_at: createdAt }
+    const optimisticEvent: Event = {
+      id,
+      user_id: profile.id,
+      created_at: createdAt,
+      bristol_type: null,
+    }
+
+    // СРАЗУ добавляем событие в начало массива events (новейшее сверху)
     setEvents((prev) => {
-      const updated = sortByNewest([optimisticEvent, ...prev])
+      const updated = [optimisticEvent, ...prev]
       persistCache(updated, profile.id)
       return updated
     })
 
-    // Фоновый запрос на сервер — не блокирует UI, модалку открыть сразу
-    apiCreateEvent({
+    // Фоновый запрос на сервер — не блокирует UI, модалку открыть сразу.
+    // Событие НЕ удаляем из стейта после ответа apiCreateEvent (только
+    // обновляем при успешном apiSync — оставляем запись в списке до sync'а).
+    void apiCreateEvent({
       id,
       created_at: createdAt,
-      bristol_type: undefined,
+      bristol_type: null,
       notify: true,
     }).then(res => {
       if (!res.ok) {
         console.error('[Events] Ошибка создания записи:', res.error)
-        setEvents((prev) => {
-          const updated = prev.filter((e) => e.id !== id)
-          persistCache(updated, profile.id)
-          return updated
-        })
       }
     }).catch(err => {
       console.error('[Events] Ошибка создания записи:', err)
-      setEvents((prev) => {
-        const updated = prev.filter((e) => e.id !== id)
-        persistCache(updated, profile.id)
-        return updated
-      })
     })
 
-    // Возвращаем id сразу (асинхронная функция завершится через микротаск)
     return id
   }, [profile, persistCache])
 

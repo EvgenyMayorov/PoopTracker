@@ -25,7 +25,7 @@ export interface PoopEvent {
   id: string;
   user_id: string;
   created_at: string;
-  bristol_type?: number;
+  bristol_type?: number | null;
   profiles?: {
     id: string;
     username: string;
@@ -248,7 +248,7 @@ export async function apiUpdateProfile(params: {
 
 export async function apiCreateEvent(params: {
   id: string;
-  bristol_type?: number;
+  bristol_type?: number | null;
   created_at: string;
   notify?: boolean;
 }): Promise<ApiResponse<PoopEvent>> {
@@ -257,7 +257,7 @@ export async function apiCreateEvent(params: {
 
 export async function apiUpdateEvent(params: {
   id: string;
-  bristol_type?: number;
+  bristol_type?: number | null;
   created_at?: string;
 }): Promise<ApiResponse<PoopEvent>> {
   return apiCall('update_event', params);

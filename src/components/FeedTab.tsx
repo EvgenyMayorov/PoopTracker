@@ -28,7 +28,7 @@ interface Event {
   id: string
   user_id: string
   created_at: string
-  bristol_type?: number
+  bristol_type?: number | null
   profiles?: {
     id: string
     username: string
