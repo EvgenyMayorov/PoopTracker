@@ -30,8 +30,10 @@ export function AuthScreen({ recoveryMode = false, onPasswordUpdated }: AuthScre
       if (mode === 'login') {
         const res = await apiLogin({ email, password })
         if (!res.ok || !res.data?.token) {
-          console.error('[Auth] Ошибка входа:', res.error)
-          throw new Error(res.error || 'Ошибка входа')
+          console.error('[Auth] Ошибка сервера:', res.error)
+          // Показываем точный текст поля error из ответа сервера
+          setError(res.error || 'Не удалось выполнить вход')
+          return
         }
         console.log('[Auth] Успешный вход')
         setMessage('✅ Вход выполнен! Загрузка...')
@@ -47,7 +49,9 @@ export function AuthScreen({ recoveryMode = false, onPasswordUpdated }: AuthScre
         const res = await apiRegister({ email: trimmedEmail, password, username: trimmedUsername })
         if (!res.ok || !res.data?.token || !res.data?.profile) {
           console.error('[Auth] Ошибка регистрации:', res.error)
-          throw new Error(res.error || 'Ошибка регистрации')
+          // Показываем точный текст поля error из ответа сервера
+          setError(res.error || 'Не удалось создать аккаунт')
+          return
         }
         setMessage('✅ Аккаунт создан! Загрузка...')
       } else if (mode === 'reset') {
@@ -70,6 +74,7 @@ export function AuthScreen({ recoveryMode = false, onPasswordUpdated }: AuthScre
         const res = await apiChangePassword({ newPassword: trimmedPassword })
         if (!res.ok) {
           console.error('[Auth] Ошибка установки пароля:', res.error)
+          // Показываем точный текст поля error из ответа сервера
           setError(res.error || 'Не удалось установить новый пароль')
           return
         }
@@ -79,7 +84,8 @@ export function AuthScreen({ recoveryMode = false, onPasswordUpdated }: AuthScre
       }
     } catch (err: any) {
       console.error('[Auth] Критическая ошибка:', err)
-      setError(err.message || 'Ошибка авторизации')
+      // Точный текст ошибки (например, сбой сети) вместо общей фразы
+      setError(err?.message || 'Ошибка сети')
     } finally {
       setLoading(false)
     }
