@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
-import { Profile, apiSync, apiFollowUser, apiUnfollowUser, apiRespondFollow, apiToggleReaction, apiAddComment, apiDeleteComment, apiDeleteEvent, getCachedProfile } from '../lib/api'
+import { Profile, apiFollowUser, apiUnfollowUser, apiRespondFollow, apiToggleReaction, apiAddComment, apiDeleteComment, apiDeleteEvent } from '../lib/api'
+import { useAppData, findProfileById } from '../lib/AppDataContext'
 import { cacheFriendProfile, getCachedFriendProfile } from '../lib/profileCache'
 import { getDisplayName } from '../lib/displayName'
 import { t } from '../i18n'
@@ -62,6 +63,13 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
   const { userId } = useParams<{ userId: string }>()
   const navigate = useNavigate()
   const location = useLocation()
+  const {
+    profiles: ctxProfiles,
+    events: ctxEvents,
+    friends: ctxFriends,
+    reactions: ctxReactions,
+    comments: ctxComments,
+  } = useAppData()
   const [profile, setProfile] = useState<Profile | null>(() => resolveInitialProfile(location, userId))
   const [events, setEvents] = useState<any[]>([])
   const [followers, setFollowers] = useState<Friend[]>([])
@@ -111,84 +119,62 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
 
   const maxCount = Math.max(...weekData.map(d => d.count), 1)
 
-  // Загрузка всех данных профиля и событий через единый apiSync
+  // Загрузка всех данных профиля и событий через единый снимок AppDataContext
   const loadAll = useCallback(async () => {
     if (!userId) return
-    try {
-      const res = await apiSync()
-      if (!res.data) return
-      const data = res.data
-      const profiles = data.profiles || []
-      const allFriends = data.friends || []
-
-      // Профиль: ищем строго по id без учёта регистра.
-      // Сравнение String(p.id).toLowerCase() === String(userId).toLowerCase() — гарантирует нахождение
-      // профиля, даже если id пришёл в другом регистре или как число.
-      const key = String(userId).toLowerCase()
-      const findProfileById = (arr: any[]) =>
-        arr.find((p: any) => String(p.id).toLowerCase() === key)
-      // Также ищем в кэше localStorage (профиль текущего пользователя)
-      const cachedProfile = getCachedProfile()
-      const target =
-        findProfileById(profiles) ||
-        (cachedProfile && String(cachedProfile.id).toLowerCase() === key ? cachedProfile : null) ||
-        null
-      if (target) {
-        setProfile(target)
-        setIsOwner(String(target.id).toLowerCase() === String(currentUserProfile.id).toLowerCase())
-      }
-
-      // События
-      const userEvents = (data.events || []).filter(
-        (e: any) => String(e.user_id).toLowerCase() === String(userId).toLowerCase()
-      )
-      setEvents(userEvents)
-
-      // Подписчики (люди, подписанные на этого пользователя)
-      const followerRows = allFriends.filter(
-        (f: any) => String(f.user_id).toLowerCase() === String(userId).toLowerCase()
-      )
-      setFollowers(followerRows.map((f: any) => {
-        const p = profiles.find((p: any) => String(p.id).toLowerCase() === String(f.follower_id).toLowerCase())
-        return {
-          id: f.id,
-          user_id: f.follower_id || '',
-          username: p ? getDisplayName(p) : '',
-          avatar: p?.avatar || '💩',
-        }
-      }))
-
-      // Подписки (люди, на которых подписан этот пользователь)
-      const followingRows = allFriends.filter(
-        (f: any) => String(f.follower_id).toLowerCase() === String(userId).toLowerCase()
-      )
-      setFollowing(followingRows.map((f: any) => {
-        const p = profiles.find((p: any) => String(p.id).toLowerCase() === String(f.user_id).toLowerCase())
-        return {
-          id: f.id,
-          user_id: f.user_id,
-          username: p ? getDisplayName(p) : '',
-          avatar: p?.avatar || '💩',
-        }
-      }))
-
-      // Статус подписки текущего пользователя на этот профиль
-      const myRow = allFriends.find(
-        (f: any) =>
-          String(f.user_id).toLowerCase() === String(userId).toLowerCase() &&
-          String(f.follower_id).toLowerCase() === String(currentUserProfile.id).toLowerCase()
-      )
-      setFollowStatus(((myRow?.status as 'none' | 'pending' | 'accepted') ?? 'none'))
-
-      // Реакции
-      setReactions(data.reactions || {})
-
-      // Комментарии
-      setComments(data.comments || {})
-    } catch (err) {
-      console.error('[UserProfile] Ошибка загрузки данных:', err)
+    const key = String(userId).toLowerCase()
+    const target =
+      ctxProfiles.find((p) => String(p.id).toLowerCase() === key) ||
+      resolveInitialProfile(location, userId)
+    if (target) {
+      setProfile(target)
+      setIsOwner(String(target.id).toLowerCase() === String(currentUserProfile.id).toLowerCase())
     }
-  }, [userId, currentUserProfile.id])
+
+    // События: только записи этого пользователя
+    const userEvents = ctxEvents.filter((e) => String(e.user_id).toLowerCase() === key)
+    setEvents(userEvents)
+
+    // Подписчики: f.user_id === userId && f.status === 'accepted' → профиль follower_id
+    const followerRows = ctxFriends.filter(
+      (f) => String(f.user_id).toLowerCase() === key && f.status === 'accepted'
+    )
+    setFollowers(followerRows.map((f) => {
+      const p = ctxProfiles.find((p) => String(p.id).toLowerCase() === String(f.follower_id).toLowerCase())
+      return {
+        id: f.id,
+        user_id: f.follower_id || '',
+        username: p ? getDisplayName(p) : '',
+        avatar: p?.avatar || '💩',
+      }
+    }))
+
+    // Подписки: f.follower_id === userId && f.status === 'accepted' → профиль user_id
+    const followingRows = ctxFriends.filter(
+      (f) => String(f.follower_id).toLowerCase() === key && f.status === 'accepted'
+    )
+    setFollowing(followingRows.map((f) => {
+      const p = ctxProfiles.find((p) => String(p.id).toLowerCase() === String(f.user_id).toLowerCase())
+      return {
+        id: f.id,
+        user_id: f.user_id,
+        username: p ? getDisplayName(p) : '',
+        avatar: p?.avatar || '💩',
+      }
+    }))
+
+    // Статус подписки текущего пользователя на этот профиль
+    const myRow = ctxFriends.find(
+      (f) =>
+        String(f.user_id).toLowerCase() === key &&
+        String(f.follower_id).toLowerCase() === String(currentUserProfile.id).toLowerCase()
+    )
+    setFollowStatus(((myRow?.status as 'none' | 'pending' | 'accepted') ?? 'none'))
+
+    // Реакции и комментарии — из глобального снимка
+    setReactions(ctxReactions || {})
+    setComments(ctxComments || {})
+  }, [userId, currentUserProfile.id, ctxProfiles, ctxEvents, ctxFriends, ctxReactions, ctxComments, location])
 
   const handleToggleFollow = async () => {
     if (isOwner || !userId) return

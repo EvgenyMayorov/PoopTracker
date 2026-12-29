@@ -11,6 +11,7 @@ import {
 import { AuthScreen } from './components/AuthScreen'
 import { MainScreen } from './components/MainScreen'
 import { UserProfile } from './components/UserProfile'
+import { AppDataProvider } from './lib/AppDataContext'
 
 const CACHED_PROFILE_KEY = 'poop_cached_profile'
 
@@ -118,8 +119,8 @@ export default function App() {
   // открывается МГНОВЕННО (loading = false с самого старта, без ожидания sync)
   if (!token || !profile) {
     return (
-      <HashRouter>
-        <>
+      <AppDataProvider>
+        <HashRouter>
           <AuthScreen recoveryMode={false} onPasswordUpdated={() => {}} onAuthSuccess={handleAuthSuccess} />
           {warning && (
             <div className="fixed bottom-4 left-4 right-4 z-50 max-w-md mx-auto">
@@ -140,38 +141,40 @@ export default function App() {
               </div>
             </div>
           )}
-        </>
-      </HashRouter>
+        </HashRouter>
+      </AppDataProvider>
     )
   }
 
   // Главный экран: токен и кэшированный профиль есть — открываем сразу,
   // sync() уже запущен в фоне через useEffect
   return (
-    <HashRouter>
-      <div className="mobile-container">
-        <Routes>
-          <Route
-            path="/"
-            element={
-              <MainScreen
-                profile={profile ?? { id: '', username: '', avatar: 'Panda', updated_at: '' }}
-                onLogout={handleLogout}
-              />
-            }
-          />
-          <Route
-            path="/user/:userId"
-            element={
-              <UserProfile
-                currentUserProfile={profile ?? { id: '', username: '', avatar: 'Panda', updated_at: '' }}
-                onLogout={handleLogout}
-              />
-            }
-          />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </div>
-    </HashRouter>
+    <AppDataProvider>
+      <HashRouter>
+        <div className="mobile-container">
+          <Routes>
+            <Route
+              path="/"
+              element={
+                <MainScreen
+                  profile={profile ?? { id: '', username: '', avatar: 'Panda', updated_at: '' }}
+                  onLogout={handleLogout}
+                />
+              }
+            />
+            <Route
+              path="/user/:userId"
+              element={
+                <UserProfile
+                  currentUserProfile={profile ?? { id: '', username: '', avatar: 'Panda', updated_at: '' }}
+                  onLogout={handleLogout}
+                />
+              }
+            />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </div>
+      </HashRouter>
+    </AppDataProvider>
   )
 }

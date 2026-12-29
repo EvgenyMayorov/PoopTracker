@@ -1,35 +1,25 @@
-import { useState, useCallback } from 'react'
-import { apiSync, Profile } from '../lib/api'
+import { useState, useCallback, useMemo } from 'react'
+import { Profile } from '../lib/api'
+import { useAppData } from '../lib/AppDataContext'
 import { Notification } from './types'
 
-// Хук для работы с уведомлениями (хранит их локально)
 export function useNotifications(profile: Profile | null) {
-  const [notifications, setNotifications] = useState<Notification[]>([])
+  const { notifications } = useAppData()
 
   const fetchNotifications = useCallback(async () => {
-    if (!profile) return
-    const res = await apiSync()
-    if (res.ok && res.data) {
-      const notificationsData = (res.data.notifications || []).filter(
-        (n: any) => n.user_id === profile.id
-      )
-      const friendIds = notificationsData.map((n: any) => n.friend_id)
-      const profilesMap: Record<string, any> = {}
-      ;(res.data.profiles || []).forEach((p: any) => {
-        profilesMap[p.id] = p
-      })
-      const notificationsWithAvatar = notificationsData.map((notif: any) => {
-        const p = profilesMap[notif.friend_id]
-        return { ...notif, avatar: p?.avatar || '💩' }
-      })
-      setNotifications(notificationsWithAvatar)
-    } else {
-      setNotifications([])
-    }
-  }, [profile])
+    // уведомления уже загружены в глобальном снимке AppDataContext
+    // (синхронизация происходит через AppDataProvider.sync() при входе в приложение)
+  }, [])
+
+  const myNotifications = useMemo(() => {
+    if (!profile) return []
+    return (notifications || [])
+      .filter((n: any) => n.user_id === profile.id)
+      .map((n: any) => ({ ...n, avatar: n.avatar || '💩' }))
+  }, [notifications, profile])
 
   return {
-    notifications,
+    notifications: myNotifications,
     fetchNotifications,
   }
 }

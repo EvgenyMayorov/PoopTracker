@@ -1,5 +1,6 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
-import { apiSync, apiCreateBallast, Profile } from '../lib/api'
+import { useCallback, useMemo } from 'react'
+import { apiCreateBallast, Profile } from '../lib/api'
+import { useAppData, AppDataState } from '../lib/AppDataContext'
 
 export interface BallastEvent {
   id: string
@@ -7,89 +8,36 @@ export interface BallastEvent {
   created_at: string
 }
 
-const BALLAST_CACHE_KEY = 'ballast_events_cache'
-const BALLAST_CACHE_TS_KEY = 'ballast_events_cache_ts'
-
-// Хук для работы с событиями сброса балласта (отдельно от общей ленты events).
+// Хук для событий «сброса балласта». Данные берутся из AppDataContext.
 export function useBallastStats(profile: Profile | null) {
-  const [ballastEvents, setBallastEvents] = useState<BallastEvent[]>([])
-  const profileRef = useRef(profile)
-  profileRef.current = profile
+  const { ballast_events, update, sync } = useAppData()
 
-  useEffect(() => {
-    if (!profile) return
-    try {
-      const cachedUserId = localStorage.getItem(`${BALLAST_CACHE_KEY}_user`)
-      const raw = localStorage.getItem(BALLAST_CACHE_KEY)
-      if (raw && cachedUserId === profile.id) {
-        const parsed = JSON.parse(raw) as BallastEvent[]
-        if (Array.isArray(parsed)) {
-          setBallastEvents(parsed)
-        }
-      }
-    } catch {
-      // Игнорируем ошибки чтения кэша
-    }
-  }, [profile])
-
-  const persistCache = useCallback((events: BallastEvent[], userId: string) => {
-    try {
-      localStorage.setItem(BALLAST_CACHE_KEY, JSON.stringify(events))
-      localStorage.setItem(`${BALLAST_CACHE_KEY}_user`, userId)
-      localStorage.setItem(BALLAST_CACHE_TS_KEY, new Date().toISOString())
-    } catch {
-      // Игнорируем ошибки доступа к localStorage
-    }
-  }, [])
+  const ballastEvents = useMemo(() => {
+    const myId = String(profile?.id ?? '').toLowerCase()
+    return ballast_events.filter((e) => String(e.user_id).toLowerCase() === myId)
+  }, [ballast_events, profile?.id])
 
   const fetchBallastEvents = useCallback(async () => {
-    const currentProfile = profileRef.current
-    if (!currentProfile) return
-    const res = await apiSync()
-    if (res.ok && res.data) {
-      const data = (res.data.ballast_events || []).filter((e: any) => e.user_id === currentProfile.id)
-      setBallastEvents(data)
-      persistCache(data, currentProfile.id)
-    }
-  }, [persistCache])
-
-  useEffect(() => {
-    if (!profile) return
-    fetchBallastEvents()
-  }, [profile, fetchBallastEvents])
+    // Данные уже в глобальном снимке
+  }, [])
 
   const addBallastEvent = useCallback(() => {
-    const currentProfile = profileRef.current
-    if (!currentProfile) return
-
-    const optimisticEvent: BallastEvent = {
+    if (!profile) return
+    const optimistic: BallastEvent = {
       id: `optimistic-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      user_id: currentProfile.id,
+      user_id: profile.id,
       created_at: new Date().toISOString(),
     }
-
-    setBallastEvents((prev) => {
-      const updated = [optimisticEvent, ...prev]
-      persistCache(updated, currentProfile.id)
-      return updated
-    })
-
-    ;(async () => {
-      try {
-        const res = await apiCreateBallast({
-          id: optimisticEvent.id,
-          created_at: optimisticEvent.created_at,
-        })
-        // Backend returns { ok: true, id } — optimistic event is already in
-        // state and cache with the same id, nothing to replace.
-        if (!res.ok) {
-          console.error('[Ballast] Ошибка создания записи балласта:', res.error)
-        }
-      } catch (err: any) {
-        console.error('[Ballast] Ошибка создания записи балласта:', err?.message || err)
-      }
-    })()
-  }, [persistCache])
+    // Немедленно обновляем глобальный снимок
+    update((prev: AppDataState) => ({ ...prev, ballast_events: [optimistic, ...prev.ballast_events] }))
+    // Подтверждаем на сервере в фоне
+    void apiCreateBallast({ id: optimistic.id, created_at: optimistic.created_at })
+      .then((res) => {
+        if (!res.ok) console.error('[Ballast] Ошибка создания записи балласта:', res.error)
+        void sync()
+      })
+      .catch((err) => console.error('[Ballast] Ошибка создания записи балласта:', err))
+  }, [profile, update, sync])
 
   return {
     ballastEvents,

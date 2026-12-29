@@ -77,7 +77,7 @@ export function MainScreen({ profile, onLogout }: Props) {
 
   // Hooks
   const { events, fetchEvents, addEvent, updateEventBristol, deleteEvent } = useMyEvents(profile)
-  const { followers, following, requests, pendingOutgoing, fetchFollowers, fetchFollowing, followUser, unfollowUser, cancelRequest, acceptFollower, rejectFollower, removeFollower, blockUser, unblockUser, fetchBlockedUsers, searchUserByEmail, isFollowing, isPendingRequest, isBlocked } = useFriends(profile)
+  const { followers, following, requests, pendingOutgoing, followUser, unfollowUser, acceptFollower, rejectFollower, removeFollower, blockUser, unblockUser, searchUserByEmail, isFollowing, isPendingRequest } = useFriends(profile)
   const { friendsEvents, fetchFriendsEvents } = useFriendsEvents(profile, following)
   const { reactions, fetchReactions, handleReaction } = useReactions(profile)
   const { comments, newComment, setNewComment, fetchComments, handleAddComment } = useComments(profile)
@@ -150,12 +150,10 @@ export function MainScreen({ profile, onLogout }: Props) {
   } | null>(null)
   const [isProcessingAction, setIsProcessingAction] = useState(false)
 
-  // Fetch initial data
+  // Начальная загрузка данных (глобальный контекст уже загружает apiSync при входе)
   useEffect(() => {
     fetchEvents()
-    fetchFollowers()
-    fetchFollowing()
-  }, [fetchEvents, fetchFollowers, fetchFollowing])
+  }, [fetchEvents])
 
   // При переключении на вкладку «Лента» всегда вызываем актуальный apiSync(),
   // чтобы история событий была синхронизирована между устройствами (ПК и телефон).
@@ -394,7 +392,7 @@ export function MainScreen({ profile, onLogout }: Props) {
     try {
       if (isPendingRequest(friendId)) {
         // Повторный клик по «Запрос отправлен» — отменяем заявку
-        await cancelRequest(friendId)
+        await unfollowUser(friendId)
         setFriendSearchResult(null)
         setFriendEmail('')
         return
@@ -455,7 +453,6 @@ export function MainScreen({ profile, onLogout }: Props) {
     setIsProcessingAction(true)
     try {
       await unblockUser(userId)
-      await fetchBlockedUsers()
     } catch (error) {
       console.error('[UnblockUser] Ошибка:', error)
     } finally {
