@@ -193,7 +193,9 @@ async function apiCall<T>(action: string, params?: Record<string, any>): Promise
   if (!res.ok) {
     return { ok: false, error: (data?.error || `HTTP ${res.status}`) as string, data: undefined as any };
   }
-  return { ok: data.ok ?? true, data: data.data, error: data.error } as ApiResponse<T>;
+  // Support both standard { ok, data, error } and Yandex Cloud { token, profile } formats
+const responseData = data.token && data.profile ? data : data.data;
+return { ok: data.ok ?? true, data: responseData, error: data.error } as ApiResponse<T>;
 }
 
 export async function apiRegister(params: {
@@ -202,7 +204,7 @@ export async function apiRegister(params: {
   username: string;
 }): Promise<ApiResponse<{ token: string; profile: Profile }>> {
   const res = await apiCall<{ token: string; profile: Profile }>('register', params);
-  if (res.ok && res.data?.token && res.data?.profile) {
+  if (res.data?.token && res.data?.profile) {
     saveAuthData(res.data.token, res.data.profile);
   }
   return res;
@@ -212,7 +214,7 @@ export async function apiLogin(params: { email: string; password: string }): Pro
   ApiResponse<{ token: string; profile: Profile }>
 > {
   const res = await apiCall<{ token: string; profile: Profile }>('login', params);
-  if (res.ok && res.data?.token && res.data?.profile) {
+  if (res.data?.token && res.data?.profile) {
     saveAuthData(res.data.token, res.data.profile);
   }
   return res;

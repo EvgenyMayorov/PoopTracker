@@ -5,6 +5,7 @@ import {
   apiDeleteAccount,
   Profile,
   getToken,
+  getCachedProfile,
   clearAuthStorage,
 } from './lib/api'
 import { AuthScreen } from './components/AuthScreen'
@@ -40,7 +41,7 @@ function saveCachedProfileEx(profile: Profile | null) {
 
 export default function App() {
   const [session, setSession] = useState<any>(null)
-  const [profile, setProfile] = useState<Profile | null>(() => getCachedProfileEx())
+  const [profile, setProfile] = useState<Profile | null>(() => getCachedProfileEx() ?? getCachedProfile())
   const [token, setToken] = useState<string | null>(() => getToken())
   const [loading, setLoading] = useState(false)
   const [warning, setWarning] = useState<string | null>(null)
@@ -67,7 +68,7 @@ export default function App() {
     console.log('[PoopTracker] Запуск приложения...')
     // Если есть кэш профиля — главный экран уже отрисован мгновенно,
     // запускаем sync() в фоне (не блокирует интерфейс)
-    if (getCachedProfileEx()) {
+    if (getCachedProfileEx() || getCachedProfile()) {
       const timer = setTimeout(() => {
         void backgroundSync()
       }, 0)
@@ -96,6 +97,19 @@ export default function App() {
     }
   }
 
+  // Мгновенно открываем главный экран после успешного login/register:
+  // apiLogin/apiRegister уже сохранили token и profile в localStorage,
+  // поэтому просто читаем их оттуда и обновляем состояние.
+  const handleAuthSuccess = () => {
+    const storedToken = getToken()
+    const storedProfile = getCachedProfile()
+    if (storedToken && storedProfile) {
+      setToken(storedToken)
+      setProfile(storedProfile)
+      saveCachedProfileEx(storedProfile)
+    }
+  }
+
   const dismissWarning = () => {
     setWarning(null)
   }
@@ -106,7 +120,7 @@ export default function App() {
     return (
       <HashRouter>
         <>
-          <AuthScreen recoveryMode={false} onPasswordUpdated={() => {}} />
+          <AuthScreen recoveryMode={false} onPasswordUpdated={() => {}} onAuthSuccess={handleAuthSuccess} />
           {warning && (
             <div className="fixed bottom-4 left-4 right-4 z-50 max-w-md mx-auto">
               <div className="bg-amber-500/90 backdrop-blur-lg border-2 border-amber-400 rounded-2xl p-4 shadow-xl">

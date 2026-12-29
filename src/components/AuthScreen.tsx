@@ -4,9 +4,10 @@ import { apiLogin, apiRegister, apiChangePassword } from '../lib/api'
 interface AuthScreenProps {
   recoveryMode?: boolean
   onPasswordUpdated?: () => void
+  onAuthSuccess?: () => void
 }
 
-export function AuthScreen({ recoveryMode = false, onPasswordUpdated }: AuthScreenProps) {
+export function AuthScreen({ recoveryMode = false, onPasswordUpdated, onAuthSuccess }: AuthScreenProps) {
   const [mode, setMode] = useState<'login' | 'register' | 'reset' | 'update-password'>(
     recoveryMode ? 'update-password' : 'login'
   )
@@ -29,7 +30,8 @@ export function AuthScreen({ recoveryMode = false, onPasswordUpdated }: AuthScre
     try {
       if (mode === 'login') {
         const res = await apiLogin({ email, password })
-        if (!res.ok || !res.data?.token) {
+        // Успех определяется наличием token и profile в ответе (поле ok может отсутствовать)
+        if (!res.data?.token || !res.data?.profile) {
           console.error('[Auth] Ошибка сервера:', res.error)
           // Показываем точный текст поля error из ответа сервера
           setError(res.error || 'Не удалось выполнить вход')
@@ -37,6 +39,7 @@ export function AuthScreen({ recoveryMode = false, onPasswordUpdated }: AuthScre
         }
         console.log('[Auth] Успешный вход')
         setMessage('✅ Вход выполнен! Загрузка...')
+        onAuthSuccess?.()
       } else if (mode === 'register') {
         const trimmedUsername = username.trim()
         const trimmedEmail = email.trim().toLowerCase()
@@ -47,13 +50,15 @@ export function AuthScreen({ recoveryMode = false, onPasswordUpdated }: AuthScre
         setUsernameError(null)
         console.log('[Auth] Регистрация...')
         const res = await apiRegister({ email: trimmedEmail, password, username: trimmedUsername })
-        if (!res.ok || !res.data?.token || !res.data?.profile) {
+        // Успех определяется наличием token и profile в ответе (поле ok может отсутствовать)
+        if (!res.data?.token || !res.data?.profile) {
           console.error('[Auth] Ошибка регистрации:', res.error)
           // Показываем точный текст поля error из ответа сервера
           setError(res.error || 'Не удалось создать аккаунт')
           return
         }
         setMessage('✅ Аккаунт создан! Загрузка...')
+        onAuthSuccess?.()
       } else if (mode === 'reset') {
         console.log('[Auth] Восстановление пароля...')
         const trimmedEmail = email.trim()
