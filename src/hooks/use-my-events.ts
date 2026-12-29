@@ -77,24 +77,32 @@ export function useMyEvents(profile: Profile | null) {
       return updated
     })
 
-    const res = await apiCreateEvent({
+    // Фоновый запрос на сервер — не блокирует UI, модалку открыть сразу
+    apiCreateEvent({
       id,
       created_at: createdAt,
       bristol_type: undefined,
       notify: true,
-    })
-    if (!res.ok) {
-      console.error('[Events] Ошибка создания записи:', res.error)
-      // Откатываем оптимистичную запись
+    }).then(res => {
+      if (!res.ok) {
+        console.error('[Events] Ошибка создания записи:', res.error)
+        setEvents((prev) => {
+          const updated = prev.filter((e) => e.id !== id)
+          persistCache(updated, profile.id)
+          return updated
+        })
+      }
+    }).catch(err => {
+      console.error('[Events] Ошибка создания записи:', err)
       setEvents((prev) => {
         const updated = prev.filter((e) => e.id !== id)
         persistCache(updated, profile.id)
         return updated
       })
-      return null
-    }
-    // Сервер возвращает { ok: true, id } — запись с этим id уже на экране и в кэше
-    return (res.data as any)?.id || id
+    })
+
+    // Возвращаем id сразу (асинхронная функция завершится через микротаск)
+    return id
   }, [profile, persistCache])
 
   const updateEventBristol = useCallback(async (eventId: string, bristolType: number) => {
@@ -107,9 +115,13 @@ export function useMyEvents(profile: Profile | null) {
     })
     if (!res.ok) {
       console.error('[Events] Ошибка обновления записи:', res.error)
+    } else {
+      // Обновляем состояние и локальный кэш без полной перезагрузки данных
+      const updated = events.map(e => (e.id === eventId ? { ...e, bristol_type: bristolType } : e))
+      setEvents(updated)
+      persistCache(updated, profile.id)
     }
-    fetchEvents()
-  }, [profile, events, fetchEvents])
+  }, [profile, events, persistCache])
 
   const deleteEvent = useCallback(async (eventId: string) => {
     if (!profile) return

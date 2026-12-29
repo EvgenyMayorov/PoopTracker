@@ -101,28 +101,37 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
       const allFriends = data.friends || []
 
       // Профиль: ищем по id или username без учёта регистра.
-      // Поддерживаем поиск как по id, так и по username (case-insensitive).
-      const key = userId.toLowerCase()
-      const findProfileByKey = (arr: any[], k: string) =>
-        arr.find((p: any) => p.id === k || p.id?.toLowerCase() === k || p.username?.toLowerCase() === k)
+      // Сравнение строго через String(...).toLowerCase() — гарантирует нахождение
+      // профиля, даже если id пришёл в другом регистре или как число.
+      const key = String(userId).toLowerCase()
+      const findProfileByKey = (arr: any[]) =>
+        arr.find((p: any) =>
+          String(p.id).toLowerCase() === key ||
+          (p.username && String(p.username).toLowerCase() === key)
+        )
       // Также ищем в кэше localStorage (профиль текущего пользователя)
       const cachedProfile = getCachedProfile()
       const target =
-        findProfileByKey(profiles, userId) ||
-        (cachedProfile && (cachedProfile.id === userId || cachedProfile.id.toLowerCase() === key || cachedProfile.username?.toLowerCase() === key) ? cachedProfile : null) || null
+        findProfileByKey(profiles) ||
+        (cachedProfile && (String(cachedProfile.id).toLowerCase() === key || cachedProfile.username?.toLowerCase() === key) ? cachedProfile : null) ||
+        null
       if (target) {
         setProfile(target)
-        setIsOwner(target.id === currentUserProfile.id)
+        setIsOwner(String(target.id).toLowerCase() === String(currentUserProfile.id).toLowerCase())
       }
 
       // События
-      const userEvents = (data.events || []).filter((e: any) => e.user_id === userId)
+      const userEvents = (data.events || []).filter(
+        (e: any) => String(e.user_id).toLowerCase() === String(userId).toLowerCase()
+      )
       setEvents(userEvents)
 
       // Подписчики (люди, подписанные на этого пользователя)
-      const followerRows = allFriends.filter((f: any) => f.user_id === userId)
+      const followerRows = allFriends.filter(
+        (f: any) => String(f.user_id).toLowerCase() === String(userId).toLowerCase()
+      )
       setFollowers(followerRows.map((f: any) => {
-        const p = profiles.find((p: any) => p.id === f.follower_id)
+        const p = profiles.find((p: any) => String(p.id).toLowerCase() === String(f.follower_id).toLowerCase())
         return {
           id: f.id,
           user_id: f.follower_id || '',
@@ -132,9 +141,11 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
       }))
 
       // Подписки (люди, на которых подписан этот пользователь)
-      const followingRows = allFriends.filter((f: any) => f.follower_id === userId)
+      const followingRows = allFriends.filter(
+        (f: any) => String(f.follower_id).toLowerCase() === String(userId).toLowerCase()
+      )
       setFollowing(followingRows.map((f: any) => {
-        const p = profiles.find((p: any) => p.id === f.user_id)
+        const p = profiles.find((p: any) => String(p.id).toLowerCase() === String(f.user_id).toLowerCase())
         return {
           id: f.id,
           user_id: f.user_id,
@@ -144,7 +155,11 @@ export function UserProfile({ currentUserProfile, onLogout }: Props) {
       }))
 
       // Статус подписки текущего пользователя на этот профиль
-      const myRow = allFriends.find((f: any) => f.user_id === userId && f.follower_id === currentUserProfile.id)
+      const myRow = allFriends.find(
+        (f: any) =>
+          String(f.user_id).toLowerCase() === String(userId).toLowerCase() &&
+          String(f.follower_id).toLowerCase() === String(currentUserProfile.id).toLowerCase()
+      )
       setFollowStatus(((myRow?.status as 'none' | 'pending' | 'accepted') ?? 'none'))
 
       // Реакции

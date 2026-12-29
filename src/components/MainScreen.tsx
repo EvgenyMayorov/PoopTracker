@@ -4,6 +4,17 @@ import { Profile, apiSync, apiSavePushSubscription } from '../lib/api'
 import { getDisplayName } from '../lib/displayName'
 import { getBristolDescription, getBristolShortLabel } from '../lib/bristol'
 import { t } from '../i18n'
+
+// Картинки (эмодзи) для каждого типа по Бристольской шкале
+const BRISTOL_EMOJIS: Record<number, string> = {
+  1: '🧱', // Запор
+  2: '🥨', // Склонность к запору
+  3: '🌭', // Норма
+  4: '🥒', // Идеал
+  5: '🍄', // Склонность к диарее
+  6: '☁️', // Диарея
+  7: '💧', // Сильная диарея
+}
 import { PWAInstallBanner } from './PWAInstallBanner'
 import { SuccessAnimation } from './SuccessAnimation'
 import { SettingsTab } from './SettingsTab'
@@ -65,7 +76,7 @@ export function MainScreen({ profile, onLogout }: Props) {
 
   // Hooks
   const { events, fetchEvents, addEvent, updateEventBristol, deleteEvent } = useMyEvents(profile)
-  const { followers, following, fetchFollowers, fetchFollowing, followUser, unfollowUser, cancelRequest, acceptFollower, rejectFollower, removeFollower, blockUser, unblockUser, fetchBlockedUsers, searchUserByEmail, isFollowing, isPendingRequest, isBlocked } = useFriends(profile)
+  const { followers, following, requests, pendingOutgoing, fetchFollowers, fetchFollowing, followUser, unfollowUser, cancelRequest, acceptFollower, rejectFollower, removeFollower, blockUser, unblockUser, fetchBlockedUsers, searchUserByEmail, isFollowing, isPendingRequest, isBlocked } = useFriends(profile)
   const { friendsEvents, fetchFriendsEvents } = useFriendsEvents(profile, following)
   const { reactions, fetchReactions, handleReaction } = useReactions(profile)
   const { comments, newComment, setNewComment, fetchComments, handleAddComment } = useComments(profile)
@@ -319,29 +330,8 @@ export function MainScreen({ profile, onLogout }: Props) {
   }
 
   const handleBristolSkip = async () => {
-    // Если это новая запись (не редактирование) — отправляем push-уведомление подписчикам
-    // с текстом «У <имя> вышло!», чтобы пуш гарантированно приходил в обоих случаях.
-    if (currentEventId && !editingEventId) {
-      const rawUsername = (profile.username ?? '').trim()
-      const senderName =
-        rawUsername && rawUsername.toLowerCase() !== 'unknown' ? rawUsername : 'Друг'
-      const pushBody = `У ${senderName} вышло!`
-
-      try {
-        const syncRes = await apiSync()
-        const followersData = (syncRes.data?.friends || []).filter(
-          (f: any) => f.user_id === profile.id
-        )
-        const followersList = (followersData || []) as any[]
-        for (const f of followersList) {
-          if (f.follower_id === profile.id) continue
-          await sendPushToUser(f.follower_id, 'PoopTrack', pushBody)
-        }
-      } catch (err) {
-        console.warn('[Push] Ошибка отправки подписчикам при пропуске:', err)
-      }
-    }
-
+    // Просто закрываем модалку, оставляя запись без типа стула.
+    // Пуш не отправляем — запись остается в истории без Bristol-типа.
     setShowBristolModal(false)
     setCurrentEventId(null)
     setSelectedType(null)
@@ -673,12 +663,12 @@ export function MainScreen({ profile, onLogout }: Props) {
           </div>
 
           <div className="space-y-2.5">
-            {(peopleTab === 'following' ? following : followers).map((f) => {
+            {(peopleTab === 'following' ? [...pendingOutgoing, ...following] : [...requests, ...followers]).map((f) => {
               const isPending = f.status === 'pending'
               const isAccepted = f.status === 'accepted'
               const isFollowerManagement = peopleTab === 'followers'
               // Целевой ID собеседника: в «Подписках» это user_id, в «Подписчиках» — follower_id
-              const targetId = isFollowerManagement ? (f.follower_id ?? '') : f.user_id
+              const targetId = String(isFollowerManagement ? (f.follower_id ?? '') : f.user_id || '')
               return (
                 <div key={f.id} className="relative">
                   <div
@@ -787,6 +777,7 @@ export function MainScreen({ profile, onLogout }: Props) {
                     selectedType === type ? 'bg-indigo-50 ring-2 ring-indigo-500' : 'bg-slate-50 hover:bg-slate-100'
                   }`}
                 >
+                  <span className="text-2xl">{BRISTOL_EMOJIS[type]}</span>
                   <span className="w-3.5 h-3.5 rounded-full shrink-0 bg-slate-900" />
                   <div>
                     <div className="font-bold text-sm text-[#111827]">
