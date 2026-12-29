@@ -317,17 +317,24 @@ export function MainScreen({ profile, onLogout }: Props) {
     }
   }
 
-  const handleBristolSelect = async (type: number) => {
-    if (currentEventId) {
-      setSelectedType(type)
-      await updateEventBristol(currentEventId, type)
-      setSuccessBristolType(type)
-      setShowSuccess(true)
-    }
+  const handleBristolSelect = (type: number) => {
+    // Мгновенно закрываем модалку «Какой формы?» при клике на карточку типа стула:
+    // сбрасываем состояние открытия модалки / pendingEventId в null ДО сетевого запроса,
+    // чтобы окно закрылось в ту же миллисекунду, что и клик.
+    const eventId = currentEventId
     setShowBristolModal(false)
     setCurrentEventId(null)
     setSelectedType(null)
     setEditingEventId(null)
+
+    if (eventId) {
+      // Обновление типа в списке событий, localStorage и отправка apiUpdateEvent происходят
+      // параллельно, не блокируя закрытие модального окна.
+      void updateEventBristol(eventId, type).then(() => {
+        setSuccessBristolType(type)
+        setShowSuccess(true)
+      })
+    }
   }
 
   const handleBristolSkip = async () => {
