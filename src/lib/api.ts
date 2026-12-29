@@ -193,9 +193,12 @@ async function apiCall<T>(action: string, params?: Record<string, any>): Promise
   if (!res.ok) {
     return { ok: false, error: (data?.error || `HTTP ${res.status}`) as string, data: undefined as any };
   }
-  // Support both standard { ok, data, error } and Yandex Cloud { token, profile } formats
-const responseData = data.token && data.profile ? data : data.data;
-return { ok: data.ok ?? true, data: responseData, error: data.error } as ApiResponse<T>;
+  // Backend returns JSON directly in the root of the response (no { data: {...} } wrapper).
+  // Return the whole parsed object. Error only if body contains an `error` field.
+  if (data.error) {
+    return { ok: false, error: data.error as string, data: undefined as any };
+  }
+  return { ok: true, data: data, error: undefined } as ApiResponse<T>;
 }
 
 export async function apiRegister(params: {

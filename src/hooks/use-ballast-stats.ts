@@ -80,15 +80,13 @@ export function useBallastStats(profile: Profile | null) {
           id: optimisticEvent.id,
           created_at: optimisticEvent.created_at,
         })
-        if (res.ok && res.data) {
-          setBallastEvents((prev) => {
-            const updated = prev.map((e) => (e.id === optimisticEvent.id ? (res.data as BallastEvent) : e))
-            persistCache(updated, currentProfile.id)
-            return updated
-          })
+        // Backend returns { ok: true, id } — optimistic event is already in
+        // state and cache with the same id, nothing to replace.
+        if (!res.ok) {
+          console.error('[Ballast] Ошибка создания записи балласта:', res.error)
         }
-      } catch {
-        // Игнорируем ошибки фоновой вставки
+      } catch (err: any) {
+        console.error('[Ballast] Ошибка создания записи балласта:', err?.message || err)
       }
     })()
   }, [persistCache])
