@@ -54,8 +54,12 @@ export function useMyEvents(profile: Profile | null) {
     setLoading(true)
     const res = await apiSync()
     if (res.ok && res.data) {
-      const myEvents = (res.data.events || []).filter((e: any) => e.user_id === profile.id)
+      // Сравнение без учёта регистра, чтобы события совпадали между устройствами
+      const myEvents = (res.data.events || []).filter(
+        (e: any) => String(e.user_id).toLowerCase() === String(profile.id).toLowerCase(),
+      )
       const sorted = sortByNewest(myEvents)
+      // Полностью заменяем стейт React и кэш в localStorage актуальным массивом событий
       setEvents(sorted)
       persistCache(sorted, profile.id)
     } else {
@@ -63,6 +67,18 @@ export function useMyEvents(profile: Profile | null) {
     }
     setLoading(false)
   }, [profile, persistCache])
+
+  // Синхронизация при возврате на вкладку приложения (visibilitychange):
+  // при каждом показе документа активным всегда вызываем актуальный apiSync().
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchEvents()
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }, [fetchEvents])
 
   const addEvent = useCallback(async () => {
     if (!profile) return null

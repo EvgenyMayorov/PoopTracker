@@ -157,6 +157,14 @@ export function MainScreen({ profile, onLogout }: Props) {
     fetchFollowing()
   }, [fetchEvents, fetchFollowers, fetchFollowing])
 
+  // При переключении на вкладку «Лента» всегда вызываем актуальный apiSync(),
+  // чтобы история событий была синхронизирована между устройствами (ПК и телефон).
+  useEffect(() => {
+    if (activeTab === 'feed') {
+      void fetchEvents()
+    }
+  }, [activeTab, fetchEvents])
+
   useEffect(() => {
     fetchFriendsEvents()
   }, [fetchFriendsEvents])
